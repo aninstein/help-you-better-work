@@ -1,1 +1,1 @@
-"""Duet AI domain package."""
+"""Mono AI domain package."""

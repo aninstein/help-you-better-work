@@ -1,1 +1,1 @@
-"""Duet AI api package."""
+"""Mono AI api package."""

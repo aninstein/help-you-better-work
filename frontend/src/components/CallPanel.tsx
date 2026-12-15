@@ -139,9 +139,9 @@ export function CallReviewPanel({ session, refresh, notify }: {
     }
     alerts.forEach((a) => seen.current.add(a.id));
     const pending = alerts.filter((a) => ["open", "expired"].includes(a.status)).length;
-    document.title = pending ? `(${pending}) 待处理 · Duet AI` : "Duet AI · 双通道语音协作";
+    document.title = pending ? `(${pending}) 待处理 · Mono AI` : "Mono AI · 双通道语音协作";
   }, [alerts, notify]);
-  useEffect(() => () => { void sound.current?.close(); document.title = "Duet AI · 双通道语音协作"; }, []);
+  useEffect(() => () => { void sound.current?.close(); document.title = "Mono AI · 双通道语音协作"; }, []);
   async function review(questionId: string, decision: "auto_answer" | "approve" | "reject") {
     const question = session.questions.find((q) => q.id === questionId);
     if (!question || submitting.current) return;

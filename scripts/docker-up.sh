@@ -29,4 +29,4 @@ MODEL_MODE
 if [[ "$DUET_MODEL_MODE" == external ]]; then COMPOSE+=(-f compose.external.yaml); fi
 "${COMPOSE[@]}" config --quiet
 "${COMPOSE[@]}" up -d --build --wait web agent-worker projection-worker
-printf '%s\n' "Duet is ready at http://127.0.0.1:${DUET_PORT:-8818}" 'Sign in with the administrator login and password entered during first deployment.'
+printf '%s\n' "Mono is ready at http://127.0.0.1:${DUET_PORT:-8818}" 'Sign in with the administrator login and password entered during first deployment.'

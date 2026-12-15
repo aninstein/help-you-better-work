@@ -1,4 +1,4 @@
-# Duet AI Demo：交互契约与当前完成状态
+# Mono AI Demo：交互契约与当前完成状态
 
 > 已新增第一版实时通话：[使用与实现说明](../docs/realtime-calls.md)、[OpenSpec 设计](../openspec/changes/add-realtime-call-mode/proposal.md)。本文以下仍描述保留的审核聊天；通话使用持续 PCM、普通问题自动回答、Hinter 即时干预和 Wiki 输出校验。
 

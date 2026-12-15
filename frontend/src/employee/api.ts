@@ -1,7 +1,7 @@
 export type Account = { user: { id: string; display_name: string; phone: string | null; email: string | null; version: number; status: string }; roles: string[]; capabilities: string[]; must_change_password: boolean; default_workspace_id: string; csrf_token: string };
 export type Workspace = { id: string; name: string; state: string; owner_user_id: string | null; legacy_id?: string };
 export type Thread = { id: string; title: string; workspace_id: string; created_at: number };
-export type RecordItem = { id: string; seq: number; role: string; kind: string; text: string; visibility: string; revision: number; withdrawn: boolean; created_at: number; metadata: {run_id?:string} };
+export type RecordItem = { id: string; seq: number; role: string; kind: string; text: string; visibility: string; revision: number; withdrawn: boolean; created_at: number; metadata: {run_id?:string; notes?:Array<{topic:string;question:string;draft:string}>; estimated_seconds?:number} };
 export type Run = { id: string; status: string; record_id: string; error_code?: string; created_at?: number; attempt: number };
 export type RunEvent = { id: string; seq: number; type: string; payload: { text?: string; name?: string; result?: string; error_code?: string } };
 export type Projection = { record_id: string; status: string; items: { text: string; source_record_id: string; source_revision: number }[] };

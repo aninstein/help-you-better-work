@@ -1,4 +1,4 @@
-# Duet AI OpenSpec
+# Mono AI OpenSpec
 
 最新实施（**已按批准规格部署，详见验收记录**）：[个人员工 Agent 与账户平台总览](personal-employee-plan.md)。2026-10-25 用户明确选择全面接入 DeerFlow，转向通用个人员工/会议记录助手，并引入真实账户、Hinter RBAC 和 MySQL Compose 部署：
 

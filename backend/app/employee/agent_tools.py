@@ -300,7 +300,7 @@ def web_fetch(runtime: ToolRuntime, url: str) -> str:
                 with client.stream(
                     "GET",
                     target,
-                    headers={"User-Agent": "DuetMeetingAssistant/1.0", "Host": host},
+                    headers={"User-Agent": "MonoMeetingAssistant/1.0", "Host": host},
                     extensions={"sni_hostname": host} if parsed.scheme == "https" else {},
                 ) as response:
                     if response.is_redirect:

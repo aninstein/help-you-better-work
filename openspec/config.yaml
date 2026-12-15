@@ -1,7 +1,7 @@
 schema: spec-driven
 
 context: |
-  项目为 Duet AI：React/TypeScript + FastAPI/Python 3.12 + LangChain，
+  项目为 Mono AI：React/TypeScript + FastAPI/Python 3.12 + LangChain，
   SQLite 单进程状态库，Talker 注册目录与单一 Hinter Demo 身份，Talker 所有的 Markdown LLM Wiki。
   原始需求见 specs/001-dual-channel-voice-agent；当前代码与实现状态是现状依据。
   消息保留录音上传和整段STT，新输入默认自动回复；历史私有草稿仍保留。realtime_call已实现

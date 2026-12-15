@@ -1,1 +1,1 @@
-"""Duet AI adapters package."""
+"""Mono AI adapters package."""

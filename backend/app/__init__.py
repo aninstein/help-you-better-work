@@ -1,4 +1,4 @@
-"""Duet AI service package; local .env is loaded before settings are constructed."""
+"""Mono AI service package; local .env is loaded before settings are constructed."""
 
 from pathlib import Path
 

@@ -47,7 +47,7 @@ async def inspect(config: ToolConfig, probe: bool) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Duet project-local tools and skills")
+    parser = argparse.ArgumentParser(description="Mono project-local tools and skills")
     commands = parser.add_subparsers(dest="action", required=True)
     status = commands.add_parser("status", help="List tools, skills and missing dependencies")
     status.add_argument("--probe", action="store_true", help="Connect configured MCP servers")

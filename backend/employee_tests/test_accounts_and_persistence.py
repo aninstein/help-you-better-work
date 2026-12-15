@@ -439,6 +439,20 @@ def test_main_completion_queues_independent_projection(account):
     assert projected["status"] == "pending"
 
 
+@pytest.fixture
+def local_speech(monkeypatch):
+    # Exercise socket and queue persistence without depending on external ASR/LLM keys.
+    from app.employee.input_preprocessing import pipeline
+
+    monkeypatch.setenv("VOICE_ASR_PROVIDER", "local")
+    monkeypatch.setattr(
+        pipeline,
+        "classify",
+        lambda *args: {"validity": "valid", "reply_language": "zh", "confidence": 1.0},
+    )
+
+
+@pytest.mark.usefixtures("local_speech")
 def test_voice_origin_confirmed_input_interrupt_and_disconnect(account, monkeypatch):
     import array
 
@@ -457,6 +471,7 @@ def test_voice_origin_confirmed_input_interrupt_and_disconnect(account, monkeypa
             with client.websocket_connect(endpoint, headers={"Origin": origin} if origin else {}):
                 pass
     with client.websocket_connect(endpoint, headers={"Origin": "http://testserver"}) as socket:
+        assert socket.receive_json()["type"] == "voice.ready"
         socket.send_json(
             {
                 "type": "input.confirmed",
@@ -470,6 +485,7 @@ def test_voice_origin_confirmed_input_interrupt_and_disconnect(account, monkeypa
         assert socket.receive_json() == {"type": "audio.interrupted", "runs_cancelled": False}
     monkeypatch.setattr(voice, "transcribe_bytes", lambda _: "挂断前最后一句也会保存。")
     with client.websocket_connect(endpoint, headers={"Origin": "http://testserver"}) as socket:
+        assert socket.receive_json()["type"] == "voice.ready"
         socket.send_bytes(array.array("h", [4000] * 8192).tobytes())
         socket.send_json({"type": "ping"})
         assert socket.receive_json()["type"] == "pong"
@@ -486,6 +502,7 @@ def test_voice_origin_confirmed_input_interrupt_and_disconnect(account, monkeypa
     assert status == "queued"
 
 
+@pytest.mark.usefixtures("local_speech")
 def test_queue_cancellation_record_revision_and_event_cursor(account):
     from app.employee.db import records, revisions
 
@@ -545,6 +562,7 @@ def test_queue_cancellation_record_revision_and_event_cursor(account):
     )
 
 
+@pytest.mark.usefixtures("local_speech")
 def test_voice_connection_rechecks_revoked_session(account):
     from starlette.websockets import WebSocketDisconnect
 
@@ -555,6 +573,7 @@ def test_voice_connection_rechecks_revoked_session(account):
     with client.websocket_connect(
         f"/api/v1/threads/{thread['id']}/voice", headers={"Origin": "http://testserver"}
     ) as socket:
+        assert socket.receive_json()["type"] == "voice.ready"
         with transaction() as c:
             c.execute(
                 update(users)
@@ -625,3 +644,40 @@ def test_future_schema_is_rejected_before_startup():
     finally:
         with transaction() as c:
             c.execute(delete(schema).where(schema.c.version == 999))
+
+
+@pytest.mark.usefixtures("local_speech")
+def test_mono_provider_selection_and_record_only(account, monkeypatch, tmp_path):
+    client, _, profile = account
+    monkeypatch.setenv("MOSS_API_KEY_FILE", str(tmp_path / "key"))
+    monkeypatch.delenv("MOSS_API_KEY", raising=False)
+    url = "/api/v1/voice/config?provider=moss-live"
+    assert not client.get(url).json()["streaming"]
+    (tmp_path / "key").write_text("mock-credential-private")
+    config = client.get(url)
+    assert config.json()["streaming"]
+    assert config.json()["asr_provider"] == config.json()["tts_provider"] == "moss-live"
+    assert "mock-credential-private" not in config.text
+    assert client.get("/api/v1/voice/config?provider=unknown").status_code == 422
+    thread = client.post(
+        "/api/v1/threads", json={"workspace_id": profile["default_workspace_id"]}
+    ).json()
+    path = "/api/v1/threads/" + thread["id"]
+    with client.websocket_connect(
+        path + "/voice?mode=mono", headers={"Origin": "http://testserver"}
+    ) as socket:
+        assert socket.receive_json()["type"] == "voice.ready"
+        for text, key in [
+            ("小王负责回归", "note"),
+            ("小王负责回归", "note"),
+            ("Mono，分析上周销量趋势", "task"),
+        ]:
+            socket.send_json(dict(type="input.confirmed", text=text, idempotency_key=key))
+            result = socket.receive_json()
+            if key == "note":
+                assert result["run_id"] is None
+                assert result["input_record"]["metadata"]["notes"][0]["topic"] == "待办"
+            else:
+                assert result["run_id"] and result["estimated_seconds"] > 10
+    assert len(client.get(path + "/records").json()["records"]) == 2
+    assert len(client.get(path).json()["runs"]) == 1

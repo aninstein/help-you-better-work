@@ -1,4 +1,4 @@
-# Duet 个人员工交互契约
+# Mono 个人员工交互契约
 
 业务依据：`openspec/changes/add-account-rbac-mysql/contracts.md` 与 `openspec/changes/adopt-deerflow-personal-agent/contracts.md`。视觉沿用 `DESIGN.md`，运行 token 源为 `frontend/tailwind.config.js` / `frontend/src/index.css`。
 

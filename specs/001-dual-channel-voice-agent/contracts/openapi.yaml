@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Duet AI Dual-channel Voice Agent API
+  title: Mono AI Dual-channel Voice Agent API
   version: 0.1.0
   description: |
     一期契约。认证令牌决定 tenant、actor 与 role，请求体中的角色信息一律不可信。

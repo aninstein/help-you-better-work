@@ -1,1 +1,1 @@
-"""Duet AI agent package."""
+"""Mono AI agent package."""

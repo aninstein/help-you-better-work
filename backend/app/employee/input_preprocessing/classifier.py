@@ -29,7 +29,7 @@ simple Chinese words => en. '帮我查 AICO Tools annual revenue' => zh;
 """
 
 
-def classify(text, kind, context, fallback_language):
+def json_client():
     from ..runtime import selected_model
 
     model = dict(selected_model())
@@ -73,7 +73,11 @@ def classify(text, kind, context, fallback_language):
             response_format={"type": "json_object"},
             **options,
         )
-    response = client.invoke(
+    return client
+
+
+def classify(text, kind, context, fallback_language):
+    response = json_client().invoke(
         [
             ("system", PROMPT),
             (

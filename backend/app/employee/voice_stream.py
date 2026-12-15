@@ -14,6 +14,8 @@ from . import auth
 from . import repository as repo
 from .db import transaction
 from .input_preprocessing.rules import allows_partial_interruption
+from .mono import MonoCall
+from .mono_prediction import Predictions
 from .voice_cues import CueEchoGuard
 from .voice_text import transcript_ignore_reason
 from .volcengine_voice import SpeechError, VolcASR
@@ -66,7 +68,10 @@ class CaptureFrames:
 
 async def cloud_session(websocket: WebSocket, request, actor, *, thread_id=None):
     """Accepted socket. Calls publish stable utterances; dictation only returns a draft."""
-    from .voice import publish_file
+    from .moss_live import MossASR
+    from .voice import publish_file, selected
+
+    provider = selected(request)
     from .web import Input
 
     send_lock = asyncio.Lock()
@@ -97,9 +102,11 @@ async def cloud_session(websocket: WebSocket, request, actor, *, thread_id=None)
             raise PermissionError("Authorization changed")
         return fresh_actor
 
+    mono = MonoCall() if thread_id and request.query_params.get("mode") == "mono" else None
+    predictions = Predictions() if mono else None
     jobs = asyncio.Queue(maxsize=8)
 
-    async def publish_transcript(text, clip, command_key):
+    async def publish_transcript(text, clip, command_key, turn):
         fresh_actor = await check_access()
         body = Input.model_validate({"input": {"kind": "transcript", "text": text}})
         result_ids = await asyncio.to_thread(
@@ -108,6 +115,7 @@ async def cloud_session(websocket: WebSocket, request, actor, *, thread_id=None)
             thread_id,
             body,
             command_key,
+            **({"mono_turn": turn} if mono else {}),
         )
         if result_ids.get("ignored"):
             await send(
@@ -120,13 +128,23 @@ async def cloud_session(websocket: WebSocket, request, actor, *, thread_id=None)
                 }
             )
             return
-        cue_echo.accept(result_ids["run_id"])
+        if predictions:
+            predictions.offer(fresh_actor, result_ids)
+        if (
+            result_ids.get("acknowledgement")
+            and request.query_params.get("provider", "default") != "default"
+        ):
+            from .voice_cues import cue_url
+
+            cue = result_ids["acknowledgement"]
+            cue["url"] = cue_url(cue["locale"], provider)
+        cue_echo.accept(result_ids["run_id"] or result_ids["record_id"])
         await send(
             {
                 "type": "transcript.final",
                 "text": text,
                 "pending": jobs.qsize(),
-                "provider": "volcengine",
+                "provider": provider,
                 **result_ids,
             }
         )
@@ -183,7 +201,7 @@ async def cloud_session(websocket: WebSocket, request, actor, *, thread_id=None)
                 None,
             )
             activity = None
-            if active_utterance:
+            if active_utterance and not mono:
                 start = int(active_utterance.get("start_time", 0))
                 end = int(active_utterance.get("end_time", 0))
                 activity = {
@@ -199,7 +217,7 @@ async def cloud_session(websocket: WebSocket, request, actor, *, thread_id=None)
                         "text": ("\n".join([*dictation_parts, latest]) if not thread_id else latest)
                         if not transcript_ignore_reason(latest)
                         else "",
-                        "provider": "volcengine",
+                        "provider": provider,
                         "activity": activity,
                     }
                 )
@@ -233,11 +251,22 @@ async def cloud_session(websocket: WebSocket, request, actor, *, thread_id=None)
                 # A stable utterance is immutable. Partial revisions never enter records/Run queues.
                 if thread_id:
                     stable[key] = text
-                    if jobs.full():
+                    if jobs.full() and not mono:
                         await send({"type": "warning", "message": "语音正在确认中，请稍候再说。"})
                         continue
                     clip = bytes(audio[max(0, start * 32) : max(0, end * 32)])
-                    jobs.put_nowait((text, clip, f"asr:{stream.session_id}:{start}:{end}"))
+                    turn = None
+                    if mono:
+                        speaker = utterance.get("speaker")
+                        if speaker is None:
+                            speaker = (utterance.get("additions") or {}).get("speaker")
+                        turn = mono.route(
+                            text,
+                            at=segment_start + start / 1000,
+                            end=segment_start + end / 1000,
+                            speaker=speaker,
+                        )
+                    await jobs.put((text, clip, f"asr:{stream.session_id}:{start}:{end}", turn))
                     await send({"type": "transcript.processing"})
                 else:
                     stable[key] = text
@@ -250,17 +279,17 @@ async def cloud_session(websocket: WebSocket, request, actor, *, thread_id=None)
 
     try:
         while True:
-            stream = VolcASR(actor["id"])
+            stream = MossASR() if provider == "moss-live" else VolcASR(actor["id"])
             await stream.open()
-            receiver = asyncio.create_task(consume())
-            await send({"type": "voice.ready", "provider": "volcengine", "streaming": True})
             segment_start = time.monotonic()
+            receiver = asyncio.create_task(consume())
+            await send({"type": "voice.ready", "provider": provider, "streaming": True})
             rotate = False
             while True:
                 if receiver.done():
                     receiver.result()
                     raise SpeechError(
-                        "ASR_DISCONNECTED", "火山转写连接提前结束，请重试；已确认文字已保留。"
+                        "ASR_DISCONNECTED", "实时转写连接提前结束，请重试；已确认文字已保留。"
                     )
                 if detached:
                     break
@@ -312,7 +341,7 @@ async def cloud_session(websocket: WebSocket, request, actor, *, thread_id=None)
                     {
                         "type": "dictation.final",
                         "text": "\n".join(dictation_parts),
-                        "provider": "volcengine",
+                        "provider": provider,
                     }
                 )
             await stream.close()

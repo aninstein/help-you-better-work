@@ -126,7 +126,7 @@ class Bind(Body):
 
 
 def create_app():
-    app = FastAPI(title="Duet Personal Employee", version="1.0.0")
+    app = FastAPI(title="Mono Personal Employee", version="1.0.0")
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
@@ -327,7 +327,7 @@ def create_app():
             "agents": [
                 {
                     "id": "personal-employee",
-                    "name": "Duet · 个人员工",
+                    "name": "Mono · 个人员工",
                     "description": "一起记录会议、梳理问题、查找资料与跟进行动。",
                     "runtime": "DeerFlow 2.1",
                     "profiles": ["meeting_assistant"],

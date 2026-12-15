@@ -1,1 +1,1 @@
-"""Duet AI application package."""
+"""Mono AI application package."""

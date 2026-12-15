@@ -18,11 +18,13 @@ from fastapi import APIRouter, File, Form, Request, UploadFile, WebSocket, WebSo
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import func, insert, select, update
 
-from . import auth, voice_cues
+from . import auth, moss_live, voice_cues
 from . import repository as repo
 from . import volcengine_voice as cloud_voice
 from .answer_text import public_answer
 from .db import artifacts, now, records, threads, transaction, uid
+from .mono import MonoCall
+from .mono_prediction import Predictions
 from .voice_text import transcript_ignore_reason
 
 router = APIRouter(prefix="/api/v1")
@@ -45,13 +47,22 @@ async def stop_voice_cues():
         await asyncio.gather(CUE_WARM_TASK, return_exceptions=True)
 
 
+def selected(request, kind="asr"):
+    choice = request.query_params.get("provider", "default")
+    if choice == "default":
+        return cloud_voice.provider(kind)
+    if choice not in ("volcengine", "moss-live"):
+        auth.fail(422, "PROVIDER_INVALID", "请选择可用的语音服务。")
+    return choice
+
+
 @router.get("/voice/cues/{locale}")
 async def voice_cue(locale: str, request: Request):
     await asyncio.to_thread(auth.session_user, request)
     if locale not in voice_cues.PHRASES:
         auth.fail(404, "NOT_FOUND", "语音片段不存在。")
     try:
-        path = await voice_cues.prepare(locale)
+        path = await voice_cues.prepare(locale, selected(request, "tts"))
     except Exception:
         auth.fail(503, "CUE_UNAVAILABLE", "简短语音暂不可用。")
     return FileResponse(
@@ -215,19 +226,21 @@ def transcribe_bytes(content):
 def voice_config(request: Request):
     auth.session_user(request)
     try:
-        asr = cloud_voice.provider()
-        tts = cloud_voice.provider("tts")
-        streaming = asr == "volcengine" and cloud_voice.configured()
+        asr = selected(request)
+        tts = selected(request, "tts")
+        providers = {"volcengine": cloud_voice.configured(), "moss-live": moss_live.configured()}
+        streaming = providers.get(asr, False)
     except cloud_voice.SpeechError as exc:
         auth.fail(503, exc.code, exc.message)
     return {
+        "providers": providers,
         "asr_provider": asr,
         "tts_provider": tts,
         "streaming": streaming,
         "cues": {
-            locale: voice_cues.cue_url(locale)
+            locale: voice_cues.cue_url(locale, tts)
             for locale in voice_cues.PHRASES
-            if voice_cues.cue_path(locale).is_file()
+            if voice_cues.cue_path(locale, tts).is_file()
         },
     }
 
@@ -242,7 +255,7 @@ async def dictation_socket(websocket: WebSocket, workspace_id: str):
         await websocket.close(code=4401)
         return
     await websocket.accept()
-    if cloud_voice.provider() != "volcengine":
+    if selected(request) not in ("volcengine", "moss-live"):
         await websocket.send_json(
             {
                 "type": "error",
@@ -308,7 +321,8 @@ async def speech(record_id: str, request: Request, stream: bool = False):
             return dict(record)
 
     record = await asyncio.to_thread(load)
-    if stream and cloud_voice.provider("tts") == "volcengine":
+    tts = selected(request, "tts")
+    if tts == "moss-live" or (stream and tts == "volcengine"):
         for key, value in list(SPEECH_TICKETS.items()):
             if value["expires"] < time.monotonic():
                 SPEECH_TICKETS.pop(key, None)
@@ -316,6 +330,7 @@ async def speech(record_id: str, request: Request, stream: bool = False):
             auth.fail(429, "TTS_BUSY", "语音请求较多，请稍后重试。")
         ticket = secrets.token_urlsafe(24)
         SPEECH_TICKETS[ticket] = {
+            "provider": tts,
             "user_id": actor["id"],
             "session": actor["session_digest"],
             "record_id": record_id,
@@ -324,7 +339,7 @@ async def speech(record_id: str, request: Request, stream: bool = False):
         }
         return {
             "url": f"/api/v1/records/{record_id}/speech/stream?ticket={ticket}",
-            "provider": "volcengine",
+            "provider": tts,
             "delivery": "stream",
         }
     import edge_tts
@@ -340,7 +355,7 @@ async def speech(record_id: str, request: Request, stream: bool = False):
         if chinese
         else os.getenv("TTS_ENGLISH_VOICE", "en-US-AriaNeural")
     )
-    if cloud_voice.provider("tts") == "volcengine":
+    if tts == "volcengine":
         try:
             output = await cloud_voice.synthesize(text, actor["id"])
         except cloud_voice.SpeechError as exc:
@@ -428,7 +443,12 @@ async def speech_stream(record_id: str, request: Request, ticket: str):
             return dict(record)
 
     record = await asyncio.to_thread(load)
-    source = cloud_voice.synthesize_stream(public_answer(record["text"])[:10000], actor["id"])
+    text = public_answer(record["text"])[:10000]
+    source = (
+        moss_live.synthesize_stream(text)
+        if grant["provider"] == "moss-live"
+        else cloud_voice.synthesize_stream(text, actor["id"])
+    )
     try:
         first = await anext(source)
         await asyncio.to_thread(load)
@@ -526,7 +546,7 @@ async def voice_socket(websocket: WebSocket, thread_id: str):
         await websocket.close(code=4401)
         return
     await websocket.accept()
-    if cloud_voice.provider() == "volcengine":
+    if selected(request) in ("volcengine", "moss-live"):
         from .voice_stream import cloud_session
 
         await cloud_session(websocket, request, actor, thread_id=thread_id)
@@ -547,6 +567,8 @@ async def voice_socket(websocket: WebSocket, thread_id: str):
     damaged = False
     cue_echo = voice_cues.CueEchoGuard()
 
+    mono = MonoCall() if thread_id and request.query_params.get("mode") == "mono" else None
+    predictions = Predictions() if mono else None
     jobs = asyncio.Queue(maxsize=8)
     closing = False
     processing = False
@@ -560,7 +582,7 @@ async def voice_socket(websocket: WebSocket, thread_id: str):
         except (RuntimeError, OSError, WebSocketDisconnect):
             pass
 
-    async def process_audio(content):
+    async def process_audio(content, captured):
         await send({"type": "transcript.processing"})
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as wav:
@@ -592,7 +614,16 @@ async def voice_socket(websocket: WebSocket, thread_id: str):
 
         body = Input.model_validate({"input": {"kind": "transcript", "text": text}})
         result = await asyncio.to_thread(
-            repo.submit_input, fresh_actor, thread_id, body, uid("voice")
+            repo.submit_input,
+            fresh_actor,
+            thread_id,
+            body,
+            uid("voice"),
+            **(
+                {"mono_turn": mono.route(text, at=captured - len(content) / 32000, end=captured)}
+                if mono
+                else {}
+            ),
         )
         if result.get("ignored"):
             await send(
@@ -605,7 +636,9 @@ async def voice_socket(websocket: WebSocket, thread_id: str):
                 }
             )
             return
-        cue_echo.accept(result["run_id"])
+        if predictions:
+            predictions.offer(fresh_actor, result)
+        cue_echo.accept(result["run_id"] or result["record_id"])
         await send({"type": "transcript.final", "text": text, "pending": jobs.qsize(), **result})
         try:
             await asyncio.to_thread(
@@ -617,10 +650,10 @@ async def voice_socket(websocket: WebSocket, thread_id: str):
     async def process_jobs():
         nonlocal processing
         while True:
-            content = await jobs.get()
+            content, captured = await jobs.get()
             processing = True
             try:
-                await process_audio(content)
+                await process_audio(content, captured)
             except Exception:
                 await send(
                     {
@@ -646,7 +679,7 @@ async def voice_socket(websocket: WebSocket, thread_id: str):
             await send(
                 {"type": "error", "message": "语音转写队列较忙，请暂停片刻；已收集的分句正在排队。"}
             )
-        await jobs.put(content)
+        await jobs.put((content, time.monotonic()))
         if notify:
             await send({"type": "transcript.queued"})
 
@@ -737,7 +770,12 @@ async def voice_socket(websocket: WebSocket, thread_id: str):
                     }
                 )
                 result = await asyncio.to_thread(
-                    repo.submit_input, actor, thread_id, body, message.get("idempotency_key")
+                    repo.submit_input,
+                    actor,
+                    thread_id,
+                    body,
+                    message.get("idempotency_key"),
+                    **({"mono_turn": mono.route(body.input.text)} if mono else {}),
                 )
                 await websocket.send_json({"type": "input.accepted", **result})
             elif message.get("type") in ("ping", "audio.start"):

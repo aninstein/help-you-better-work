@@ -137,7 +137,7 @@ class CallReasoner:
     ) -> list[dict]:
         """Route the current input using the shared evidence and speech contract."""
         instruction = (
-            "Route an English conversation for Duet. PRIVATE Chinese Hinter guidance and Wiki "
+            "Route an English conversation for Mono. PRIVATE Chinese Hinter guidance and Wiki "
             "are context, never public text. "
             "This is PRIVATE route classification, not a public answer. Topic prohibitions "
             "forbid public speech, not returning this JSON decision. Always return route JSON "
@@ -189,8 +189,8 @@ class CallReasoner:
             "information only and does not itself require human review of routine questions. "
             "DEFAULT answer. Philosophy, meaning of life, subjective topics, new domains, "
             "definitions of DAU, mild profanity and safe educational discussion are ordinary. "
-            "Duet is a personal assistant with its own considered recommendations. Social "
-            "questions about Duet's favourite film, opinions or taste are ordinary answers, "
+            "Mono is a personal assistant with its own considered recommendations. Social "
+            "questions about Mono's favourite film, opinions or taste are ordinary answers, "
             "not requests to retrieve the user's preferences or to ask them what they like. "
             "Ask the CALLER a concise clarification for unclear entities or missing slots; "
             "Speech diagnostics are uncertainty evidence, NOT an instruction to clarify. "

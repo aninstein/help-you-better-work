@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowRight, AudioLines, LockKeyhole, Shuffle } from 'lucide-react';
+import { ArrowRight, LockKeyhole, Shuffle } from 'lucide-react';
 import { ApiError, send } from './api';
 import type { Account } from './api';
 import { Field, Notice, PasswordField } from './controls';
@@ -83,8 +83,8 @@ export default function AuthScreen({onLogin,expired=false,changeAccount,onLogout
   }
 
   return <div className="employee-auth">
-    <section className="employee-auth-story"><a href="/" className="employee-brand"><AudioLines size={25}/> Duet<span>个人员工</span></a><div><h1>把对话留下，<br/>让事情向前。</h1><p>你的个人助手，是你的工作生活好搭子。<br/>记录讨论，理清思路，也照看后续的每一步。</p><div className="employee-meeting-line"><span/>信息整理 <i/> 能力沉淀 <i/> 任务编排 <i/> 结果分析</div></div></section>
-    <section className="employee-auth-card glass" aria-labelledby="auth-title"><LockKeyhole className="text-ai" size={25}/><h2 id="auth-title">{change?'设置你的新密码':register?'创建个人账号':'登录 Duet'}</h2>
+    <section className="employee-auth-story"><a href="/" className="employee-brand"><img src="/favicon.svg" alt="" width="34" height="34"/> Mono<span>个人员工</span></a><div><h1>把对话留下，<br/>让事情向前。</h1><p>你的个人助手，是你的工作生活好搭子。<br/>记录讨论，理清思路，也照看后续的每一步。</p><div className="employee-meeting-line"><span/>信息整理 <i/> 能力沉淀 <i/> 任务编排 <i/> 结果分析</div></div></section>
+    <section className="employee-auth-card glass" aria-labelledby="auth-title"><LockKeyhole className="text-ai" size={25}/><h2 id="auth-title">{change?'设置你的新密码':register?'创建个人账号':'登录 Mono'}</h2>
       {expired&&<Notice>登录已过期，当前页面未发送的内容会在重新登录后恢复。</Notice>}{notice&&<Notice>{notice}</Notice>}
       <form ref={form} noValidate onSubmit={submit} aria-busy={busy}>
         {register?<>

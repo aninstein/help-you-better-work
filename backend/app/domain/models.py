@@ -21,7 +21,7 @@ class SessionRequest(BaseModel):
     customer_id: str = "demo"
     customer_name: str = "Talker & Hinter"
     language: Literal["en-US", "zh-CN"] = "en-US"
-    title: str = "Duet AI · 双通道对话"
+    title: str = "Mono AI · 双通道对话"
 
 
 class MessageRequest(BaseModel):

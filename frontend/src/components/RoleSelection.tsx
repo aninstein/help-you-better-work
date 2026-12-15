@@ -43,7 +43,7 @@ export default function RoleSelection({ onSelect }: { onSelect: (role: Role) => 
   return <div className="grid-lines min-h-screen px-5 py-8 sm:px-10">
     <div className="mx-auto max-w-6xl">
       <header className="flex items-center gap-3 border-b border-white/10 pb-6">
-        <AudioLines size={26} className="text-ai" /><div><p className="text-sm font-semibold tracking-widest">DUET AI</p><p className="mt-1 text-xs text-white/40">Personal assistant · Shared intelligence</p></div>
+        <AudioLines size={26} className="text-ai" /><div><p className="text-sm font-semibold tracking-widest">MONO AI</p><p className="mt-1 text-xs text-white/40">Personal assistant · Shared intelligence</p></div>
       </header>
       <section className="pb-9 pt-12 sm:pt-16">
         <p className="mb-4 text-xs tracking-[.18em] text-talker">TALKER WORKSPACES</p>

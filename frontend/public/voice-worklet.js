@@ -1,5 +1,5 @@
 /* Continuous capture, anti-alias resampling and sample-clocked protocol 3. */
-class DuetCapture extends AudioWorkletProcessor {
+class MonoCapture extends AudioWorkletProcessor {
   constructor(options) {
     super();
     this.protocol = options?.processorOptions?.protocol || 2;
@@ -71,4 +71,4 @@ class DuetCapture extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor("duet-capture", DuetCapture);
+registerProcessor("duet-capture", MonoCapture);

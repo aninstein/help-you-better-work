@@ -11,6 +11,9 @@ from . import volcengine_voice as voice
 
 PHRASES = {
     "zh": "好，我看一下。",
+    "zh-wake": "我在。",
+    "zh-long": "这个任务有点久，等会我给你反馈。",
+    "en-long": "This may take a while. I'll get back to you.",
     "en": "Let me check.",
     "ja": "少々お待ちください。",
     "ko": "잠시만요.",
@@ -60,11 +63,11 @@ def cue_for(text, reply_language=None):
     return {"locale": locale, "text": PHRASES[locale], "url": url}
 
 
-def cue_path(locale):
+def cue_path(locale, provider=None):
     if locale not in PHRASES:
         raise ValueError("Unsupported cue")
     settings = [
-        voice.provider("tts"),
+        provider or voice.provider("tts"),
         os.getenv("VOLCENGINE_TTS_RESOURCE_ID", "seed-tts-2.0"),
         os.getenv("VOLCENGINE_TTS_SPEAKER", "zh_female_vv_uranus_bigtts"),
         PHRASES[locale],
@@ -74,23 +77,29 @@ def cue_path(locale):
     return root / f"{locale}-{version}.mp3"
 
 
-def cue_url(locale):
-    return f"/api/v1/voice/cues/{locale}?v={cue_path(locale).stem}"
+def cue_url(locale, provider=None):
+    choice = f"&provider={provider}" if provider in ("volcengine", "moss-live") else ""
+    return f"/api/v1/voice/cues/{locale}?v={cue_path(locale, provider).stem}{choice}"
 
 
-async def prepare(locale):
-    path = cue_path(locale)
+async def prepare(locale, provider=None):
+    provider = provider or voice.provider("tts")
+    path = cue_path(locale, provider)
     if path.is_file():
         return path
-    lock = _LOCKS.setdefault(locale, asyncio.Lock())
+    lock = _LOCKS.setdefault(path, asyncio.Lock())
     async with lock:
         if not path.is_file():
-            if voice.provider("tts") == "volcengine":
+            if provider == "moss-live":
+                from .moss_live import synthesize_stream
+
+                content = b"".join([part async for part in synthesize_stream(PHRASES[locale])])
+            elif provider == "volcengine":
                 content = await voice.synthesize(PHRASES[locale], "duet-acknowledgement")
             else:
                 import edge_tts
 
-                speaker = "zh-CN-XiaoxiaoNeural" if locale == "zh" else "en-US-AriaNeural"
+                speaker = "zh-CN-XiaoxiaoNeural" if locale.startswith("zh") else "en-US-AriaNeural"
                 async with asyncio.timeout(12):
                     content = b"".join(
                         [
@@ -114,7 +123,7 @@ async def prepare(locale):
 async def warm():
     # Two commonly used languages are ready before the first question. Other
     # scripts get their own cached phrase on first use.
-    for locale in ("zh", "en"):
+    for locale in ("zh", "zh-wake", "zh-long", "en", "en-long"):
         try:
             await prepare(locale)
         except Exception:

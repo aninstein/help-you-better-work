@@ -11,3 +11,6 @@ backend/data
 .env
 agent-tools.json
 **/*.tsbuildinfo
+
+.env.*
+!.env.example

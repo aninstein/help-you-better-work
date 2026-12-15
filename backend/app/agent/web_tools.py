@@ -163,7 +163,7 @@ async def sec_filing_sources(client: httpx.AsyncClient, query: str, count: int) 
     company_words = [aliases.get(word, word) for word in company_words]
     if not company_words:
         return []
-    headers = {"User-Agent": "DuetAI/0.3 (public SEC filing lookup)"}
+    headers = {"User-Agent": "MonoAI/0.3 (public SEC filing lookup)"}
     try:
         async with asyncio.timeout(12):
             tickers_response = await client.get(
@@ -287,7 +287,7 @@ async def search_web(
                         "q": scoped,
                         "format": "RSS",
                     },
-                    headers={"User-Agent": "Mozilla/5.0 (compatible; DuetAI/0.3)"},
+                    headers={"User-Agent": "Mozilla/5.0 (compatible; MonoAI/0.3)"},
                 )
                 response.raise_for_status()
                 found = []
@@ -374,7 +374,7 @@ async def fetch_web(config: ToolConfig, url: str) -> dict:
     async with httpx.AsyncClient(timeout=config.timeout_seconds, trust_env=False) as client:
         for _ in range(6):
             await check_public_url(url)
-            async with client.stream("GET", url, headers={"User-Agent": "DuetAI/0.3"}) as response:
+            async with client.stream("GET", url, headers={"User-Agent": "MonoAI/0.3"}) as response:
                 if response.is_redirect:
                     url = str(response.url.join(response.headers["location"]))
                     continue

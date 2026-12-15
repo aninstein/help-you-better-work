@@ -273,7 +273,7 @@ def recover_policy_refusal(run_id):
         return reply
 
 
-def submit_input(actor, thread_id, body, key):
+def submit_input(actor, thread_id, body, key, *, mono_turn=None):
     if body.presentation_mode != "questions":
         fail(422, "PRESENTATION_MODE_UNSUPPORTED", "当前支持 questions；摘要视图尚未开放。")
     if body.agent_id != "personal-employee" or body.profile != "meeting_assistant":
@@ -283,6 +283,8 @@ def submit_input(actor, thread_id, body, key):
     request_hash = hashlib.sha256(
         json.dumps(body.model_dump(), sort_keys=True, ensure_ascii=False).encode()
     ).hexdigest()
+    if mono_turn is not None:
+        request_hash = hashlib.sha256(("mono:" + request_hash).encode()).hexdigest()
     # Authorize and check replay before making a bounded model request. Never hold
     # a thread lock or database connection while preprocessing waits on a provider.
     from .input_preprocessing import detect_language, preprocess
@@ -324,7 +326,17 @@ def submit_input(actor, thread_id, body, key):
                 .limit(4)
             ).mappings()
         ][::-1]
-    decision = preprocess(body.input.text, body.input.kind, context)
+    from .mono import estimate_seconds, notes
+
+    meeting = mono_turn is not None
+    if meeting:
+        # Stable ASR already passed noise and echo checks. Explicit calls should
+        # not wait on the optional short/mixed-language model classifier.
+        from .input_preprocessing import InputDecision
+
+        decision = InputDecision(True, detect_language(mono_turn.request, "zh"))
+    else:
+        decision = preprocess(body.input.text, body.input.kind, context)
     with transaction() as c:
         thread, ws = thread_access(c, actor, thread_id, write=True, lock=True)
         operation = f"input:{thread_id}"
@@ -356,6 +368,36 @@ def submit_input(actor, thread_id, body, key):
             )
             if not source or source["role"] != "user":
                 fail(404, "NOT_FOUND", "来源记录不存在。")
+        if meeting and not mono_turn.request:
+            from .voice_cues import cue_for
+
+            record = append_record(
+                c,
+                thread,
+                actor_id=actor["id"],
+                role="participant",
+                kind="transcript",
+                text=body.input.text,
+                metadata={"notes": [] if mono_turn.wake else notes(body.input.text)},
+            )
+            result = {
+                "status": "recorded",
+                "record_id": record["id"],
+                "run_id": None,
+                "thread_id": thread_id,
+                "input_record": record,
+                "acknowledgement": cue_for("在吗", "zh-wake") if mono_turn.wake else None,
+            }
+            c.execute(
+                insert(commands).values(
+                    owner_user_id=ws["owner_user_id"],
+                    operation=operation,
+                    key=key,
+                    request_hash=request_hash,
+                    response=result,
+                )
+            )
+            return result
         if not decision.accepted:
             result = {
                 "ignored": True,
@@ -383,6 +425,19 @@ def submit_input(actor, thread_id, body, key):
         from .answer_policy import match_input, refusal
 
         matched_policy = match_input(c, thread_id, body.input.text)
+        eta = None
+        if meeting:
+            matched_policy = matched_policy or match_input(c, thread_id, mono_turn.request)
+            busy = c.execute(
+                select(runs.c.id)
+                .where(
+                    runs.c.thread_id == thread_id,
+                    runs.c.kind == "interactive",
+                    runs.c.status.in_(("queued", "running")),
+                )
+                .limit(1)
+            ).first()
+            eta = estimate_seconds(mono_turn.request, bool(busy))
         policy_blocked = bool(matched_policy)
         record = append_record(
             c,
@@ -394,6 +449,9 @@ def submit_input(actor, thread_id, body, key):
             source_id=source_id,
             metadata={
                 "input_preprocessing": {**decision.metadata(), "source_revision": 1},
+                **(
+                    {"mono_request": mono_turn.request, "estimated_seconds": eta} if meeting else {}
+                ),
                 "policy_blocked": policy_blocked,
                 "answer_policy_id": matched_policy["id"] if matched_policy else None,
             },
@@ -418,17 +476,19 @@ def submit_input(actor, thread_id, body, key):
         )
         from .voice_cues import cue_for
 
+        locale = decision.reply_language
+        if eta and eta > 10 and locale in ("zh", "en"):
+            locale += "-long"
         result = {
-            "acknowledgement": None
-            if policy_blocked
-            else cue_for(body.input.text, decision.reply_language),
+            **({"estimated_seconds": eta} if meeting and not policy_blocked else {}),
+            "acknowledgement": None if policy_blocked else cue_for(body.input.text, locale),
             "reply_language": decision.reply_language,
             "record_id": record["id"],
             "thread_id": thread_id,
             "run_id": run["id"],
             "status": run["status"],
             "assistant_record": run.get("assistant_record"),
-            "input_record": record if policy_blocked else None,
+            "input_record": record if policy_blocked or meeting else None,
             "presentation_mode": "questions",
         }
         c.execute(

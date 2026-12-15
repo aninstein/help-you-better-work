@@ -3,9 +3,9 @@ import { request } from './api';
 import type { RecordItem } from './api';
 
 type VoiceState = 'idle' | 'connecting' | 'listening' | 'transcribing' | 'finalizing';
-export type SpeechAcceptance = { run_id: string; record_id: string; status?: string; input_record?: RecordItem; assistant_record?: RecordItem; acknowledgement?: { locale: string; text: string; url: string } | null };
+export type SpeechAcceptance = { run_id: string | null; record_id: string; status?: string; input_record?: RecordItem; assistant_record?: RecordItem; acknowledgement?: { locale: string; text: string; url: string } | null };
 type SpeechOptions = {
-  endpoint: string; enabled: boolean; dictation?: boolean; scope?: string;
+  service?: string; mono?: boolean; endpoint: string; enabled: boolean; dictation?: boolean; scope?: string;
   onFinal: (text: string, acceptance?: SpeechAcceptance) => void; onPartial?: (text: string) => void;
   onError: (text: string) => void; onSpeech?: () => void;
   replyPlaying?: () => boolean;
@@ -63,8 +63,12 @@ export function useSpeechStream(options: SpeechOptions) {
       stop(); setWarning(message); callbacks.current.onError(message);
     };
     try {
-      const config = await request<{ asr_provider: string; streaming: boolean; cues?: Record<string, string> }>('/voice/config');
+      const service = options.service || 'default';
+      const config = await request<{ asr_provider: string; streaming: boolean; cues?: Record<string, string> }>('/voice/config?provider='+encodeURIComponent(service));
       if (attempt !== generation.current) return;
+      if (service !== 'default' && !config.streaming) {
+        failed(service==='moss-live'?'请先在服务端本地 .env 配置 MOSS_API_KEY。':'请先在服务端配置豆包语音。'); return;
+      }
       if (options.dictation && !config.streaming) {
         failed('实时语音输入需要配置火山语音 API Key，请联系管理员完成配置。'); return;
       }
@@ -94,7 +98,7 @@ export function useSpeechStream(options: SpeechOptions) {
       node.current = worklet;
       const source = ctx.createMediaStreamSource(stream); source.connect(worklet);
       const silent = ctx.createGain(); silent.gain.value = 0; worklet.connect(silent); silent.connect(ctx.destination);
-      const socket = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + options.endpoint);
+      const socket = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + options.endpoint + (options.endpoint.includes('?') ? '&' : '?') + 'provider=' + encodeURIComponent(service));
       connection.current = socket;
       deadline.current = setTimeout(() => failed('语音连接超时，请检查网络或服务配置。'), 25000);
       let ready = false, voicedMs = 0, lastVoice = 0, noiseFloor = 0.004;
@@ -102,9 +106,10 @@ export function useSpeechStream(options: SpeechOptions) {
       const acknowledged = new Set<string>(); let lastAcknowledged = -Infinity, cueRequest = 0;
       async function acknowledge(acceptance: SpeechAcceptance) {
         const cue = acceptance.acknowledgement;
-        if (options.dictation || !cue?.url || acknowledged.has(acceptance.run_id)) return;
-        acknowledged.add(acceptance.run_id);
-        if (performance.now() - lastAcknowledged < 5000 || callbacks.current.replyPlaying?.()) return;
+        const cueId = acceptance.run_id || acceptance.record_id;
+        if (options.dictation || !cue?.url || acknowledged.has(cueId)) return;
+        acknowledged.add(cueId);
+        if ((!options.mono && performance.now() - lastAcknowledged < 5000) || callbacks.current.replyPlaying?.()) return;
         lastAcknowledged = performance.now(); const request = ++cueRequest, cueEpoch = cueGeneration.current;
         try {
           const buffer = await cueBuffer(cue.url);
@@ -113,7 +118,7 @@ export function useSpeechStream(options: SpeechOptions) {
           stopAcknowledgement(); const source = ctx.createBufferSource(); cueSource.current = source;
           source.buffer = buffer; source.connect(ctx.destination);
           source.onended = () => { if (cueSource.current === source) { cueSource.current = null; source.disconnect(); setAcknowledging(false); setAcknowledgementText(''); } };
-          if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'audio.cue', locale: cue.locale, run_id: acceptance.run_id }));
+          if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'audio.cue', locale: cue.locale, run_id: cueId }));
           setAcknowledgementText(cue.text); setAcknowledging(true); source.start();
         } catch { /* The pending text remains visible; do not retry over a real answer. */ }
       }
@@ -164,11 +169,17 @@ export function useSpeechStream(options: SpeechOptions) {
         } else if (data.type === 'dictation.final') {
           setCaption(data.text); callbacks.current.onFinal(data.text); stop();
         } else if (data.type === 'transcript.final') {
+          if (data.status === 'recorded' && !data.acknowledgement) {
+            setCaption(data.text);
+            callbacks.current.onFinal(data.text, data);
+            setState(data.pending > 0 ? 'transcribing' : 'listening');
+            return;
+          }
           // Short speech waits for server-side semantic validation before interrupting.
           // Recognition may have ended seconds ago; do not require fresh microphone energy here.
-          if (callbacks.current.replyPlaying?.()) callbacks.current.onSpeech?.();
+          if (options.mono || callbacks.current.replyPlaying?.()) callbacks.current.onSpeech?.();
           cueRequest++; stopAcknowledgement();
-          setWarning(''); setLastRunId(data.run_id || ''); setCaption(data.text);
+          setWarning(''); if (data.run_id) setLastRunId(data.run_id); setCaption(data.text);
           callbacks.current.onFinal(data.text, data);
           void acknowledge(data);
           setState(data.pending > 0 ? 'transcribing' : 'listening');
@@ -220,7 +231,7 @@ export function useSpeechStream(options: SpeechOptions) {
 }
 
 export function useMeetingVoice(threadId: string, onTranscript: (text: string, acceptance?: SpeechAcceptance) => void,
-  onError: (text: string) => void, onSpeech: () => void, replyPlaying?: () => boolean) {
-  return useSpeechStream({ endpoint: '/api/v1/threads/' + threadId + '/voice', enabled: !!threadId,
+  onError: (text: string) => void, onSpeech: () => void, replyPlaying?: () => boolean, mono = false, service = 'default') {
+  return useSpeechStream({ mono, service, endpoint: '/api/v1/threads/' + threadId + '/voice' + (mono ? '?mode=mono' : ''), enabled: !!threadId,
     onFinal: onTranscript, onError, onSpeech, replyPlaying });
 }
